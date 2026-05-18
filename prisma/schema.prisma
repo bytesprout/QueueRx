@@ -1,0 +1,342 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleName {
+  SUPER_ADMIN
+  PLATFORM_SUPPORT
+  TENANT_ADMIN
+  BRANCH_ADMIN
+  RECEPTIONIST
+  DOCTOR
+  PHARMACIST
+  NURSE
+  LAB_TECHNICIAN
+  ACCOUNTANT
+  PATIENT
+  DISPLAY_CLIENT
+  AUDITOR
+}
+
+enum TokenState {
+  REGISTERED
+  WAITING
+  CALLED
+  ACTIVE
+  COMPLETED
+  REFERRED
+  PHARMACY_QUEUE
+  MEDICINE_READY
+  COLLECTED
+}
+
+model Tenant {
+  id          String      @id @default(uuid())
+  name        String
+  slug        String      @unique
+  hospitals   Hospital[]
+  users       User[]
+  subscriptions Subscription[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+}
+
+model Hospital {
+  id         String     @id @default(uuid())
+  tenantId   String
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  name       String
+  code       String
+  branches   Branch[]
+  departments Department[]
+  queues     Queue[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  deletedAt  DateTime?
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model Branch {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  tenant     Tenant    @relation(fields: [tenantId], references: [id])
+  hospital   Hospital  @relation(fields: [hospitalId], references: [id])
+  name       String
+  users      User[]
+  patients   Patient[]
+  queues     Queue[]
+  displays   Display[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId])
+}
+
+model User {
+  id         String      @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  tenant     Tenant      @relation(fields: [tenantId], references: [id])
+  hospital   Hospital    @relation(fields: [hospitalId], references: [id])
+  branch     Branch?     @relation(fields: [branchId], references: [id])
+  email      String
+  passwordHash String
+  role       RoleName
+  auditLogs  AuditLog[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  deletedAt  DateTime?
+
+  @@unique([tenantId, email])
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Department {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  hospital   Hospital  @relation(fields: [hospitalId], references: [id])
+  name       String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId])
+}
+
+model Patient {
+  id         String        @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  branch     Branch?       @relation(fields: [branchId], references: [id])
+  uhid       String
+  firstName  String
+  lastName   String?
+  phone      String?
+  appointments Appointment[]
+  tokens     Token[]
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  deletedAt  DateTime?
+
+  @@unique([tenantId, uhid])
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Appointment {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  patientId  String
+  patient    Patient   @relation(fields: [patientId], references: [id])
+  scheduledAt DateTime
+  status     String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, scheduledAt])
+}
+
+model Queue {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  name       String
+  tokens     Token[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Token {
+  id         String     @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  queueId    String
+  patientId  String?
+  queue      Queue      @relation(fields: [queueId], references: [id])
+  patient    Patient?   @relation(fields: [patientId], references: [id])
+  state      TokenState
+  calledAt   DateTime?
+  startedAt  DateTime?
+  completedAt DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, state])
+}
+
+model PharmacyToken {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  tokenId    String
+  status     String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, status])
+}
+
+model Prescription {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  patientId  String
+  status     String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, patientId])
+}
+
+model Display {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  name       String
+  groupName  String?
+  playlists  Playlist[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Playlist {
+  id          String      @id @default(uuid())
+  tenantId    String
+  hospitalId  String
+  branchId    String?
+  displayId   String?
+  display     Display?    @relation(fields: [displayId], references: [id])
+  name        String
+  schedules   Schedule[]
+  mediaAssets MediaAsset[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Schedule {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  playlistId String
+  playlist   Playlist  @relation(fields: [playlistId], references: [id])
+  daypart    String
+  startsAt   DateTime
+  endsAt     DateTime
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, startsAt, endsAt])
+}
+
+model MediaAsset {
+  id          String    @id @default(uuid())
+  tenantId    String
+  hospitalId  String
+  branchId    String?
+  playlistId  String?
+  playlist    Playlist? @relation(fields: [playlistId], references: [id])
+  storagePath String
+  contentType String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([tenantId, hospitalId, branchId])
+}
+
+model Notification {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  channel    String
+  recipient  String
+  payload    Json
+  status     String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([tenantId, hospitalId, branchId, channel, status])
+}
+
+model AuditLog {
+  id         String    @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  branchId   String?
+  userId     String?
+  user       User?     @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json
+  createdAt  DateTime  @default(now())
+
+  @@index([tenantId, hospitalId, branchId, action])
+}
+
+model Subscription {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  planName    String
+  status      String
+  startsAt    DateTime
+  endsAt      DateTime?
+  invoices    Invoice[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId, status])
+}
+
+model Invoice {
+  id             String       @id @default(uuid())
+  tenantId       String
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+  amount         Decimal
+  status         String
+  issuedAt       DateTime
+  dueAt          DateTime
+  paidAt         DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([tenantId, status, issuedAt])
+}

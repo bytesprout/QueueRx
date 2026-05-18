@@ -1,0 +1,37 @@
+import { Router } from 'express';
+import { queueEvents, listTokens } from '../queue/queue.service';
+
+export const displayRouter = Router();
+
+displayRouter.get('/queue-stream', (req, res) => {
+  const tenantId = req.header('x-tenant-id');
+  const hospitalId = req.header('x-hospital-id');
+
+  if (!tenantId || !hospitalId) {
+    res.status(400).json({ error: 'Missing tenant context headers' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  const sendState = (payload: unknown): void => {
+    res.write(`event: queue:update\n`);
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  sendState({ tokens: listTokens(tenantId, hospitalId) });
+
+  const onUpdate = (token: unknown): void => {
+    sendState({ token });
+  };
+
+  queueEvents.on('queue:update', onUpdate);
+
+  req.on('close', () => {
+    queueEvents.off('queue:update', onUpdate);
+  });
+});
