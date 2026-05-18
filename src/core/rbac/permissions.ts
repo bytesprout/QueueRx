@@ -1,9 +1,9 @@
 export const ROLES = {
   SUPER_ADMIN: ['*'],
   PLATFORM_SUPPORT: ['tenant:read', 'queue:read', 'display:read'],
-  TENANT_ADMIN: ['tenant:manage', 'user:manage', 'queue:manage', 'display:manage'],
-  BRANCH_ADMIN: ['branch:manage', 'queue:manage', 'display:manage'],
-  RECEPTIONIST: ['patient:manage', 'token:create', 'queue:read'],
+  TENANT_ADMIN: ['tenant:manage', 'user:manage', 'queue:manage', 'display:manage', 'branch:manage', 'patient:manage', 'appointment:create'],
+  BRANCH_ADMIN: ['branch:manage', 'queue:manage', 'display:manage', 'patient:manage', 'appointment:create'],
+  RECEPTIONIST: ['patient:manage', 'token:create', 'queue:read', 'appointment:create'],
   DOCTOR: ['queue:read', 'token:call', 'token:start', 'token:complete', 'prescription:write'],
   PHARMACIST: ['queue:read', 'pharmacy:prepare', 'pharmacy:ready', 'pharmacy:dispense'],
   NURSE: ['queue:read', 'token:assist'],

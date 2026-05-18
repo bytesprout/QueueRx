@@ -33,6 +33,8 @@ enum TokenState {
   PHARMACY_QUEUE
   MEDICINE_READY
   COLLECTED
+  NO_SHOW
+  ON_HOLD
 }
 
 model Tenant {
@@ -108,13 +110,33 @@ model Department {
   id         String    @id @default(uuid())
   tenantId   String
   hospitalId String
+  branchId   String?
   hospital   Hospital  @relation(fields: [hospitalId], references: [id])
   name       String
+  counters   Counter[]
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   deletedAt  DateTime?
 
   @@index([tenantId, hospitalId])
+}
+
+model Counter {
+  id             String      @id @default(uuid())
+  tenantId       String
+  hospitalId     String
+  branchId       String?
+  departmentId   String?
+  department     Department? @relation(fields: [departmentId], references: [id])
+  queueId        String?
+  name           String
+  isActive       Boolean     @default(true)
+  currentStaffId String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  deletedAt      DateTime?
+
+  @@index([tenantId, hospitalId, branchId])
 }
 
 model Patient {
@@ -170,23 +192,29 @@ model Queue {
 }
 
 model Token {
-  id         String     @id @default(uuid())
-  tenantId   String
-  hospitalId String
-  branchId   String?
-  queueId    String
-  patientId  String?
-  queue      Queue      @relation(fields: [queueId], references: [id])
-  patient    Patient?   @relation(fields: [patientId], references: [id])
-  state      TokenState
-  calledAt   DateTime?
-  startedAt  DateTime?
+  id          String     @id @default(uuid())
+  tenantId    String
+  hospitalId  String
+  branchId    String?
+  queueId     String
+  patientId   String?
+  counterId   String?
+  queue       Queue      @relation(fields: [queueId], references: [id])
+  patient     Patient?   @relation(fields: [patientId], references: [id])
+  state       TokenState
+  priority    String     @default("NORMAL")
+  tokenNumber String?
+  calledAt    DateTime?
+  startedAt   DateTime?
   completedAt DateTime?
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
-  deletedAt  DateTime?
+  noShowAt    DateTime?
+  heldAt      DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  deletedAt   DateTime?
 
   @@index([tenantId, hospitalId, branchId, state])
+  @@index([tenantId, hospitalId, queueId, state])
 }
 
 model PharmacyToken {
