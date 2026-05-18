@@ -1,10 +1,10 @@
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import { logger } from './core/logging/logger';
+import { env } from './config/env';
 import { tenantContextMiddleware } from './core/tenant/tenant-context';
 import { authRouter } from './modules/auth/auth.controller';
 import { authMiddleware } from './modules/auth/auth.middleware';
@@ -14,12 +14,27 @@ import { openApiDocument } from './docs/openapi';
 
 export function createApp() {
   const app = express();
+  const allowedOrigins = new Set(
+    env.CORS_ORIGINS.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  );
 
   app.disable('x-powered-by');
   app.use(helmet());
-  app.use(cors({ origin: true, credentials: true }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error('Origin not allowed by CORS'));
+      },
+      credentials: false,
+    }),
+  );
   app.use(express.json({ limit: '2mb' }));
-  app.use(cookieParser());
   app.use(pinoHttp({ logger }));
 
   app.use(

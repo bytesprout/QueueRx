@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { queueEvents, listTokens } from '../queue/queue.service';
+import type { TokenState } from '../../core/queue/token-lifecycle';
 
 export const displayRouter = Router();
 
@@ -25,7 +26,15 @@ displayRouter.get('/queue-stream', (req, res) => {
 
   sendState({ tokens: listTokens(tenantId, hospitalId) });
 
-  const onUpdate = (token: unknown): void => {
+  const onUpdate = (token: {
+    tenantId: string;
+    hospitalId: string;
+    id: string;
+    state: TokenState;
+  }): void => {
+    if (token.tenantId !== tenantId || token.hospitalId !== hospitalId) {
+      return;
+    }
     sendState({ token });
   };
 

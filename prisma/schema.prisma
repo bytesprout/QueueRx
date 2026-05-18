@@ -40,6 +40,7 @@ model Tenant {
   name        String
   slug        String      @unique
   hospitals   Hospital[]
+  branches    Branch[]
   users       User[]
   subscriptions Subscription[]
   createdAt   DateTime    @default(now())
@@ -56,6 +57,7 @@ model Hospital {
   branches   Branch[]
   departments Department[]
   queues     Queue[]
+  users      User[]
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
   deletedAt  DateTime?
@@ -156,6 +158,8 @@ model Queue {
   tenantId   String
   hospitalId String
   branchId   String?
+  hospital   Hospital  @relation(fields: [hospitalId], references: [id])
+  branch     Branch?   @relation(fields: [branchId], references: [id])
   name       String
   tokens     Token[]
   createdAt  DateTime  @default(now())
@@ -218,6 +222,7 @@ model Display {
   tenantId   String
   hospitalId String
   branchId   String?
+  branch     Branch?   @relation(fields: [branchId], references: [id])
   name       String
   groupName  String?
   playlists  Playlist[]

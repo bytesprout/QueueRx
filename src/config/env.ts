@@ -5,6 +5,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(3000),
   JWT_SECRET: z.string().min(8).default('change_me'),
   JWT_REFRESH_SECRET: z.string().min(8).default('change_me_refresh'),
+  CORS_ORIGINS: z.string().default('http://localhost:3000'),
 });
 
 export const env = envSchema.parse(process.env);
