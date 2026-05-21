@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authorize } from '../../core/rbac/authorize';
+import { handleAppError } from '../../core/errors/app-error';
 import {
   computeWaitTimeStats,
   computeQueueStats,
@@ -10,44 +11,54 @@ import {
 
 export const analyticsRouter = Router();
 
-analyticsRouter.get('/wait-times', authorize('queue:read'), (req, res) => {
+analyticsRouter.get('/wait-times', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  const { queueId } = req.query as { queueId?: string };
-  res.status(200).json(
-    computeWaitTimeStats(req.tenantContext.tenantId, req.tenantContext.hospitalId, queueId),
-  );
+  try {
+    const { queueId } = req.query as { queueId?: string };
+    res.status(200).json(
+      await computeWaitTimeStats(req.tenantContext.tenantId, req.tenantContext.hospitalId, queueId),
+    );
+  } catch (e) { handleAppError(e, res); }
 });
 
-analyticsRouter.get('/queue-stats', authorize('queue:read'), (req, res) => {
+analyticsRouter.get('/queue-stats', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  res.status(200).json(
-    computeQueueStats(req.tenantContext.tenantId, req.tenantContext.hospitalId),
-  );
+  try {
+    res.status(200).json(
+      await computeQueueStats(req.tenantContext.tenantId, req.tenantContext.hospitalId),
+    );
+  } catch (e) { handleAppError(e, res); }
 });
 
-analyticsRouter.get('/throughput', authorize('queue:read'), (req, res) => {
+analyticsRouter.get('/throughput', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  const hours = Number(req.query.hours ?? 24);
-  res.status(200).json(
-    computeThroughput(req.tenantContext.tenantId, req.tenantContext.hospitalId, hours),
-  );
+  try {
+    const hours = Number(req.query.hours ?? 24);
+    res.status(200).json(
+      await computeThroughput(req.tenantContext.tenantId, req.tenantContext.hospitalId, hours),
+    );
+  } catch (e) { handleAppError(e, res); }
 });
 
-analyticsRouter.get('/pharmacy-stats', authorize('queue:read'), (req, res) => {
+analyticsRouter.get('/pharmacy-stats', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  res.status(200).json(
-    computePharmacyStats(req.tenantContext.tenantId, req.tenantContext.hospitalId),
-  );
+  try {
+    res.status(200).json(
+      await computePharmacyStats(req.tenantContext.tenantId, req.tenantContext.hospitalId),
+    );
+  } catch (e) { handleAppError(e, res); }
 });
 
-analyticsRouter.get('/estimate-wait', authorize('queue:read'), (req, res) => {
+analyticsRouter.get('/estimate-wait', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  const { queueId } = req.query as { queueId?: string };
-  res.status(200).json({
-    estimatedWaitMs: estimateWaitTime(
-      req.tenantContext.tenantId,
-      req.tenantContext.hospitalId,
-      queueId,
-    ),
-  });
+  try {
+    const { queueId } = req.query as { queueId?: string };
+    res.status(200).json({
+      estimatedWaitMs: await estimateWaitTime(
+        req.tenantContext.tenantId,
+        req.tenantContext.hospitalId,
+        queueId,
+      ),
+    });
+  } catch (e) { handleAppError(e, res); }
 });

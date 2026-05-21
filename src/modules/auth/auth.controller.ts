@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../core/auth/jwt';
+import { findUserByEmail, verifyPassword } from '../tenant/tenant.service';
+import { handleAppError } from '../../core/errors/app-error';
 
 const loginSchema = z.object({
-  username: z.string().min(3),
+  email: z.string().email(),
   password: z.string().min(6),
-  role: z.string(),
   tenantId: z.string().uuid(),
-  hospitalId: z.string().uuid(),
-  branchId: z.string().uuid().optional(),
 });
 const refreshSchema = z.object({
   refreshToken: z.string().min(1),
@@ -16,26 +15,36 @@ const refreshSchema = z.object({
 
 export const authRouter = Router();
 
-authRouter.post('/login', (req, res) => {
+authRouter.post('/login', async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
 
-  const { role, tenantId, hospitalId, branchId } = parsed.data;
-  const payload = {
-    userId: crypto.randomUUID(),
-    role,
-    tenantId,
-    hospitalId,
-    branchId,
-  };
+  try {
+    const { email, password, tenantId } = parsed.data;
+    const user = await findUserByEmail(email, tenantId);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
+    }
 
-  const accessToken = signAccessToken(payload);
-  const refreshToken = signRefreshToken(payload);
+    const payload = {
+      userId: user.id,
+      role: user.role,
+      tenantId: user.tenantId,
+      hospitalId: user.hospitalId,
+      branchId: user.branchId ?? undefined,
+    };
 
-  res.status(200).json({ accessToken, refreshToken });
+    const accessToken = signAccessToken(payload);
+    const refreshToken = signRefreshToken(payload);
+
+    res.status(200).json({ accessToken, refreshToken });
+  } catch (e) {
+    handleAppError(e, res);
+  }
 });
 
 authRouter.post('/refresh', (req, res) => {

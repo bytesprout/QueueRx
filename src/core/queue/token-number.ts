@@ -1,18 +1,14 @@
-/**
- * Sequential token-number generator per queue, resetting daily.
- * Format: {prefix}{zero-padded-3-digit-number}, e.g. "A001", "B012".
- */
-const counters = new Map<string, number>();
+import { getPrismaClient } from '../db/prisma';
 
-export function generateTokenNumber(queueId: string, prefix = 'A'): string {
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  const key = `${queueId}:${today}`;
-  const next = (counters.get(key) ?? 0) + 1;
-  counters.set(key, next);
-  return `${prefix.charAt(0).toUpperCase()}${String(next).padStart(3, '0')}`;
+export async function generateTokenNumber(queueId: string, prefix = 'A'): Promise<string> {
+  const prisma = getPrismaClient();
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const count = await prisma.token.count({ where: { queueId, createdAt: { gte: today } } });
+  return `${prefix.charAt(0).toUpperCase()}${String(count + 1).padStart(3, '0')}`;
 }
 
-/** Reset all counters — used in tests. */
+/** No-op in DB mode — kept for backward compatibility with test imports. */
 export function resetTokenCounters(): void {
-  counters.clear();
+  // no-op: counters are now computed from the database
 }

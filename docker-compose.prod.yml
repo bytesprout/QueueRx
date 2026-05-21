@@ -1,0 +1,76 @@
+services:
+  api:
+    build: .
+    container_name: queuerx-api
+    restart: unless-stopped
+    env_file:
+      - /opt/apps/queuerx/shared/env/.env
+    ports:
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - queuerx
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    image: postgres:16
+    container_name: queuerx-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: queuerx
+      POSTGRES_PASSWORD: UKmizx1vupDRXC752RuJtCELTx17YLzr
+      POSTGRES_DB: queuerx
+    volumes:
+      - /opt/apps/queuerx/shared/postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queuerx -d queuerx"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - queuerx
+
+  redis:
+    image: redis:7-alpine
+    container_name: queuerx-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - queuerx
+
+  minio:
+    image: minio/minio:latest
+    container_name: queuerx-minio
+    restart: unless-stopped
+    command: server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: 3N3f9rN7f7Q7Ieto7IlHbGZUL8duA2I6
+    volumes:
+      - /opt/apps/queuerx/shared/minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - queuerx
+
+networks:
+  queuerx:
+    name: queuerx_network
+    driver: bridge

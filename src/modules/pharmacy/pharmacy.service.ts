@@ -1,4 +1,5 @@
 import { NotFoundError, BadRequestError } from '../../core/errors/app-error';
+import { getPrismaClient } from '../../core/db/prisma';
 import { listTokens } from '../queue/queue.service';
 
 export type PharmacyStatus = 'PENDING' | 'PREPARING' | 'READY' | 'DISPENSED' | 'CANCELLED';
@@ -7,21 +8,13 @@ export type PharmacyToken = {
   id: string;
   tenantId: string;
   hospitalId: string;
-  branchId?: string;
+  branchId?: string | null;
   tokenId: string;
-  patientId?: string;
-  counterId?: string;
-  prescriptionNotes?: string;
   status: PharmacyStatus;
-  preparedAt?: Date;
-  readyAt?: Date;
-  dispensedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
-  deletedAt?: Date;
+  deletedAt?: Date | null;
 };
-
-const pharmacyStore = new Map<string, PharmacyToken>();
 
 const PHARMACY_TRANSITIONS: Record<PharmacyStatus, PharmacyStatus[]> = {
   PENDING: ['PREPARING', 'CANCELLED'],
@@ -31,16 +24,17 @@ const PHARMACY_TRANSITIONS: Record<PharmacyStatus, PharmacyStatus[]> = {
   CANCELLED: [],
 };
 
-export function createPharmacyToken(params: {
+export async function createPharmacyToken(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   tokenId: string;
   patientId?: string;
   prescriptionNotes?: string;
-}): PharmacyToken {
-  // Validate the source queue token is in PHARMACY_QUEUE state
-  const queueTokens = listTokens(params.tenantId, params.hospitalId);
+}): Promise<PharmacyToken> {
+  const prisma = getPrismaClient();
+
+  const queueTokens = await listTokens(params.tenantId, params.hospitalId);
   const sourceToken = queueTokens.find((t) => t.id === params.tokenId);
   if (!sourceToken) {
     throw new NotFoundError('Queue token not found');
@@ -51,82 +45,77 @@ export function createPharmacyToken(params: {
     );
   }
 
-  // Prevent duplicates
-  const existing = Array.from(pharmacyStore.values()).find(
-    (pt) =>
-      pt.tokenId === params.tokenId &&
-      pt.tenantId === params.tenantId &&
-      !pt.deletedAt &&
-      pt.status !== 'CANCELLED',
-  );
+  const existing = await prisma.pharmacyToken.findFirst({
+    where: {
+      tokenId: params.tokenId,
+      tenantId: params.tenantId,
+      deletedAt: null,
+      NOT: { status: 'CANCELLED' },
+    },
+  });
   if (existing) {
     throw new BadRequestError('Pharmacy token already exists for this queue token');
   }
 
-  const pt: PharmacyToken = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    tokenId: params.tokenId,
-    patientId: params.patientId ?? sourceToken.patientId,
-    prescriptionNotes: params.prescriptionNotes,
-    status: 'PENDING',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  pharmacyStore.set(pt.id, pt);
-  return pt;
+  const pt = await prisma.pharmacyToken.create({
+    data: {
+      tenantId: params.tenantId,
+      hospitalId: params.hospitalId,
+      branchId: params.branchId,
+      tokenId: params.tokenId,
+      status: 'PENDING',
+    },
+  });
+  return { ...pt, status: pt.status as PharmacyStatus };
 }
 
-export function listPharmacyQueue(
+export async function listPharmacyQueue(
   tenantId: string,
   hospitalId: string,
   status?: PharmacyStatus,
-): PharmacyToken[] {
-  return Array.from(pharmacyStore.values())
-    .filter(
-      (pt) =>
-        pt.tenantId === tenantId &&
-        pt.hospitalId === hospitalId &&
-        !pt.deletedAt &&
-        (status === undefined || pt.status === status),
-    )
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+): Promise<PharmacyToken[]> {
+  const prisma = getPrismaClient();
+  const records = await prisma.pharmacyToken.findMany({
+    where: {
+      tenantId,
+      hospitalId,
+      deletedAt: null,
+      ...(status ? { status } : {}),
+    },
+    orderBy: [{ createdAt: 'asc' }],
+  });
+  return records.map((r) => ({ ...r, status: r.status as PharmacyStatus }));
 }
 
-export function getPharmacyToken(id: string, tenantId: string): PharmacyToken {
-  const pt = pharmacyStore.get(id);
-  if (!pt || pt.deletedAt || pt.tenantId !== tenantId) {
-    throw new NotFoundError('Pharmacy token not found');
-  }
-  return pt;
+export async function getPharmacyToken(id: string, tenantId: string): Promise<PharmacyToken> {
+  const pt = await getPrismaClient().pharmacyToken.findFirst({
+    where: { id, tenantId, deletedAt: null },
+  });
+  if (!pt) throw new NotFoundError('Pharmacy token not found');
+  return { ...pt, status: pt.status as PharmacyStatus };
 }
 
-export function updatePharmacyStatus(
+export async function updatePharmacyStatus(
   id: string,
   tenantId: string,
   status: PharmacyStatus,
-  params?: { counterId?: string },
-): PharmacyToken {
-  const pt = getPharmacyToken(id, tenantId);
+  _params?: { counterId?: string },
+): Promise<PharmacyToken> {
+  const pt = await getPharmacyToken(id, tenantId);
   const allowed = PHARMACY_TRANSITIONS[pt.status];
   if (!allowed.includes(status)) {
     throw new BadRequestError(
       `Cannot transition pharmacy token from '${pt.status}' to '${status}'`,
     );
   }
-
-  pt.status = status;
-  if (params?.counterId) pt.counterId = params.counterId;
-  if (status === 'PREPARING') pt.preparedAt = new Date();
-  if (status === 'READY') pt.readyAt = new Date();
-  if (status === 'DISPENSED') pt.dispensedAt = new Date();
-  pt.updatedAt = new Date();
-  return pt;
+  const updated = await getPrismaClient().pharmacyToken.update({
+    where: { id },
+    data: { status, updatedAt: new Date() },
+  });
+  return { ...updated, status: updated.status as PharmacyStatus };
 }
 
-/** Test teardown. */
+/** No-op — kept for backward compatibility with test imports. */
 export function clearPharmacyStore(): void {
-  pharmacyStore.clear();
+  // no-op: data is now persisted in the database
 }

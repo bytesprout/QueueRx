@@ -2,6 +2,9 @@ import { listTokens } from '../queue/queue.service';
 import { listPharmacyQueue } from '../pharmacy/pharmacy.service';
 import { listAppointments } from '../patient/patient.service';
 import { BadRequestError } from '../../core/errors/app-error';
+import type { Token } from '../queue/queue.service';
+import type { PharmacyToken } from '../pharmacy/pharmacy.service';
+import type { Appointment } from '../patient/patient.service';
 
 export type SyncOperationType = 'TOKEN_CREATE' | 'TOKEN_TRANSITION' | 'APPOINTMENT_CREATE' | 'APPOINTMENT_STATUS' | 'PATIENT_CREATE';
 
@@ -21,23 +24,28 @@ export type QueueSnapshot = {
   tenantId: string;
   hospitalId: string;
   snapshotAt: Date;
-  tokens: ReturnType<typeof listTokens>;
-  pharmacyTokens: ReturnType<typeof listPharmacyQueue>;
-  appointments: ReturnType<typeof listAppointments>;
+  tokens: Token[];
+  pharmacyTokens: PharmacyToken[];
+  appointments: Appointment[];
 };
 
 const operationLog = new Map<string, SyncOperation>();
 
 // ── Snapshot ──────────────────────────────────────────────────────────────────
 
-export function takeSnapshot(tenantId: string, hospitalId: string): QueueSnapshot {
+export async function takeSnapshot(tenantId: string, hospitalId: string): Promise<QueueSnapshot> {
+  const [tokens, pharmacyTokens, appointments] = await Promise.all([
+    listTokens(tenantId, hospitalId),
+    listPharmacyQueue(tenantId, hospitalId),
+    listAppointments(tenantId, hospitalId),
+  ]);
   return {
     tenantId,
     hospitalId,
     snapshotAt: new Date(),
-    tokens: listTokens(tenantId, hospitalId),
-    pharmacyTokens: listPharmacyQueue(tenantId, hospitalId),
-    appointments: listAppointments(tenantId, hospitalId),
+    tokens,
+    pharmacyTokens,
+    appointments,
   };
 }
 
@@ -64,7 +72,7 @@ export function recordOperation(params: {
 
 // ── Reconcile a batch of offline operations ───────────────────────────────────
 
-export function reconcileOperations(
+export async function reconcileOperations(
   tenantId: string,
   hospitalId: string,
   operations: Array<{
@@ -73,7 +81,7 @@ export function reconcileOperations(
     data: Record<string, unknown>;
     clientTimestamp: string;
   }>,
-): SyncOperation[] {
+): Promise<SyncOperation[]> {
   if (!Array.isArray(operations)) throw new BadRequestError('operations must be an array');
 
   const results: SyncOperation[] = [];
@@ -92,13 +100,12 @@ export function reconcileOperations(
     const op = recordOperation({ ...raw, tenantId, hospitalId, clientTimestamp });
 
     if (op.status !== 'PENDING') {
-      // Already processed (idempotency)
       results.push(op);
       continue;
     }
 
     try {
-      applyOperation(op);
+      await applyOperation(op);
       op.status = 'APPLIED';
       op.serverTimestamp = new Date();
     } catch (err) {
@@ -113,13 +120,12 @@ export function reconcileOperations(
   return results;
 }
 
-function applyOperation(op: SyncOperation): void {
-  // Dynamic imports to avoid circular deps at module load time
+async function applyOperation(op: SyncOperation): Promise<void> {
   switch (op.type) {
     case 'TOKEN_CREATE': {
       const { createToken } = require('../queue/queue.service') as typeof import('../queue/queue.service');
       const data = op.data as { tokenId: string; queueId?: string; priority?: string };
-      createToken({
+      await createToken({
         tokenId: data.tokenId ?? crypto.randomUUID(),
         tenantId: op.tenantId,
         hospitalId: op.hospitalId,
@@ -131,7 +137,7 @@ function applyOperation(op: SyncOperation): void {
     case 'TOKEN_TRANSITION': {
       const { transitionToken } = require('../queue/queue.service') as typeof import('../queue/queue.service');
       const data = op.data as { tokenId: string; nextState: string };
-      transitionToken({
+      await transitionToken({
         tokenId: data.tokenId,
         tenantId: op.tenantId,
         hospitalId: op.hospitalId,
@@ -142,7 +148,7 @@ function applyOperation(op: SyncOperation): void {
     case 'APPOINTMENT_CREATE': {
       const { createAppointment } = require('../patient/patient.service') as typeof import('../patient/patient.service');
       const data = op.data as { patientId: string; scheduledAt: string; type: string };
-      createAppointment({
+      await createAppointment({
         tenantId: op.tenantId,
         hospitalId: op.hospitalId,
         patientId: data.patientId,
@@ -154,7 +160,7 @@ function applyOperation(op: SyncOperation): void {
     case 'APPOINTMENT_STATUS': {
       const { updateAppointmentStatus } = require('../patient/patient.service') as typeof import('../patient/patient.service');
       const data = op.data as { appointmentId: string; status: string };
-      updateAppointmentStatus(
+      await updateAppointmentStatus(
         data.appointmentId,
         op.tenantId,
         data.status as import('../patient/patient.service').AppointmentStatus,
@@ -164,7 +170,7 @@ function applyOperation(op: SyncOperation): void {
     case 'PATIENT_CREATE': {
       const { registerPatient } = require('../patient/patient.service') as typeof import('../patient/patient.service');
       const data = op.data as { firstName: string; lastName?: string; phone?: string };
-      registerPatient({
+      await registerPatient({
         tenantId: op.tenantId,
         hospitalId: op.hospitalId,
         firstName: data.firstName,

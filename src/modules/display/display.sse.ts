@@ -24,7 +24,7 @@ displayRouter.get('/queue-stream', (req, res) => {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
-  sendState({ tokens: listTokens(tenantId, hospitalId) });
+  listTokens(tenantId, hospitalId).then((tokens) => sendState({ tokens })).catch(() => sendState({ tokens: [] }));
 
   const onUpdate = (token: {
     tenantId: string;

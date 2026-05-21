@@ -22,14 +22,14 @@ const statusSchema = z.object({
 
 export const pharmacyRouter = Router();
 
-pharmacyRouter.post('/tokens', authorize('pharmacy:prepare'), (req, res) => {
+pharmacyRouter.post('/tokens', authorize('pharmacy:prepare'), async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(201).json(createPharmacyToken({
+    res.status(201).json(await createPharmacyToken({
       tenantId: req.tenantContext.tenantId,
       hospitalId: req.tenantContext.hospitalId,
       branchId: req.tenantContext.branchId,
@@ -38,19 +38,21 @@ pharmacyRouter.post('/tokens', authorize('pharmacy:prepare'), (req, res) => {
   } catch (e) { handleAppError(e, res); }
 });
 
-pharmacyRouter.get('/tokens', authorize('queue:read'), (req, res) => {
+pharmacyRouter.get('/tokens', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  const { status } = req.query as { status?: string };
-  res.status(200).json(
-    listPharmacyQueue(
-      req.tenantContext.tenantId,
-      req.tenantContext.hospitalId,
-      status as PharmacyStatus | undefined,
-    ),
-  );
+  try {
+    const { status } = req.query as { status?: string };
+    res.status(200).json(
+      await listPharmacyQueue(
+        req.tenantContext.tenantId,
+        req.tenantContext.hospitalId,
+        status as PharmacyStatus | undefined,
+      ),
+    );
+  } catch (e) { handleAppError(e, res); }
 });
 
-pharmacyRouter.patch('/tokens/:id/status', authorize('pharmacy:prepare'), (req, res) => {
+pharmacyRouter.patch('/tokens/:id/status', authorize('pharmacy:prepare'), async (req, res) => {
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
@@ -58,7 +60,7 @@ pharmacyRouter.patch('/tokens/:id/status', authorize('pharmacy:prepare'), (req, 
   }
   try {
     res.status(200).json(
-      updatePharmacyStatus(
+      await updatePharmacyStatus(
         String(req.params.id),
         req.tenantContext.tenantId,
         parsed.data.status,

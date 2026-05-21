@@ -53,85 +53,85 @@ const userCreateSchema = z.object({
 
 export const adminRouter = Router();
 
-adminRouter.post('/tenants', authorize('*'), (req, res) => {
+adminRouter.post('/tenants', authorize('*'), async (req, res) => {
   const parsed = tenantCreateSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.flatten() }); return; }
-  try { res.status(201).json(createTenant(parsed.data)); } catch (e) { handleAppError(e, res); }
+  try { res.status(201).json(await createTenant(parsed.data)); } catch (e) { handleAppError(e, res); }
 });
 
-adminRouter.get('/tenants', authorize('*'), (_req, res) => {
-  res.status(200).json(listTenants());
+adminRouter.get('/tenants', authorize('*'), async (_req, res) => {
+  try { res.status(200).json(await listTenants()); } catch (e) { handleAppError(e, res); }
 });
 
-adminRouter.get('/tenants/:id', authorize('*'), (req, res) => {
-  try { res.status(200).json(getTenant(String(req.params.id))); } catch (e) { handleAppError(e, res); }
+adminRouter.get('/tenants/:id', authorize('*'), async (req, res) => {
+  try { res.status(200).json(await getTenant(String(req.params.id))); } catch (e) { handleAppError(e, res); }
 });
 
-adminRouter.patch('/tenants/:id', authorize('*'), (req, res) => {
+adminRouter.patch('/tenants/:id', authorize('*'), async (req, res) => {
   const parsed = tenantUpdateSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.flatten() }); return; }
-  try { res.status(200).json(updateTenant(String(req.params.id), parsed.data)); } catch (e) { handleAppError(e, res); }
+  try { res.status(200).json(await updateTenant(String(req.params.id), parsed.data)); } catch (e) { handleAppError(e, res); }
 });
 
-adminRouter.delete('/tenants/:id', authorize('*'), (req, res) => {
-  try { deleteTenant(String(req.params.id)); res.status(204).end(); } catch (e) { handleAppError(e, res); }
+adminRouter.delete('/tenants/:id', authorize('*'), async (req, res) => {
+  try { await deleteTenant(String(req.params.id)); res.status(204).end(); } catch (e) { handleAppError(e, res); }
 });
 
 // ── Tenant-scoped hospitals ───────────────────────────────────────────────────
 
 export const hospitalRouter = Router();
 
-hospitalRouter.post('/', authorize('tenant:manage'), (req, res) => {
+hospitalRouter.post('/', authorize('tenant:manage'), async (req, res) => {
   const parsed = hospitalCreateSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(201).json(createHospital({ tenantId: req.tenantContext.tenantId, ...parsed.data }));
+    res.status(201).json(await createHospital({ tenantId: req.tenantContext.tenantId, ...parsed.data }));
   } catch (e) { handleAppError(e, res); }
 });
 
-hospitalRouter.get('/', authorize('tenant:manage'), (req, res) => {
+hospitalRouter.get('/', authorize('tenant:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  res.status(200).json(listHospitals(req.tenantContext.tenantId));
+  try { res.status(200).json(await listHospitals(req.tenantContext.tenantId)); } catch (e) { handleAppError(e, res); }
 });
 
-hospitalRouter.get('/:id', authorize('tenant:manage'), (req, res) => {
+hospitalRouter.get('/:id', authorize('tenant:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
   try {
-    res.status(200).json(getHospital(String(req.params.id), req.tenantContext.tenantId));
+    res.status(200).json(await getHospital(String(req.params.id), req.tenantContext.tenantId));
   } catch (e) { handleAppError(e, res); }
 });
 
-hospitalRouter.patch('/:id', authorize('tenant:manage'), (req, res) => {
+hospitalRouter.patch('/:id', authorize('tenant:manage'), async (req, res) => {
   const parsed = hospitalUpdateSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(200).json(updateHospital(String(req.params.id), req.tenantContext.tenantId, parsed.data));
+    res.status(200).json(await updateHospital(String(req.params.id), req.tenantContext.tenantId, parsed.data));
   } catch (e) { handleAppError(e, res); }
 });
 
-hospitalRouter.delete('/:id', authorize('tenant:manage'), (req, res) => {
+hospitalRouter.delete('/:id', authorize('tenant:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  try { deleteHospital(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
+  try { await deleteHospital(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
 });
 
 // ── Branches ──────────────────────────────────────────────────────────────────
 
 export const branchRouter = Router();
 
-branchRouter.post('/', authorize('branch:manage'), (req, res) => {
+branchRouter.post('/', authorize('branch:manage'), async (req, res) => {
   const parsed = branchCreateSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(201).json(createBranch({
+    res.status(201).json(await createBranch({
       tenantId: req.tenantContext.tenantId,
       hospitalId: req.tenantContext.hospitalId,
       name: parsed.data.name,
@@ -139,39 +139,39 @@ branchRouter.post('/', authorize('branch:manage'), (req, res) => {
   } catch (e) { handleAppError(e, res); }
 });
 
-branchRouter.get('/', authorize('branch:manage'), (req, res) => {
+branchRouter.get('/', authorize('branch:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  res.status(200).json(listBranches(req.tenantContext.tenantId, req.tenantContext.hospitalId));
+  try { res.status(200).json(await listBranches(req.tenantContext.tenantId, req.tenantContext.hospitalId)); } catch (e) { handleAppError(e, res); }
 });
 
-branchRouter.patch('/:id', authorize('branch:manage'), (req, res) => {
+branchRouter.patch('/:id', authorize('branch:manage'), async (req, res) => {
   const parsed = branchUpdateSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(200).json(updateBranch(String(req.params.id), req.tenantContext.tenantId, parsed.data));
+    res.status(200).json(await updateBranch(String(req.params.id), req.tenantContext.tenantId, parsed.data));
   } catch (e) { handleAppError(e, res); }
 });
 
-branchRouter.delete('/:id', authorize('branch:manage'), (req, res) => {
+branchRouter.delete('/:id', authorize('branch:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  try { deleteBranch(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
+  try { await deleteBranch(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
 });
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 
 export const usersRouter = Router();
 
-usersRouter.post('/', authorize('user:manage'), (req, res) => {
+usersRouter.post('/', authorize('user:manage'), async (req, res) => {
   const parsed = userCreateSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    res.status(201).json(createUser({
+    res.status(201).json(await createUser({
       tenantId: req.tenantContext.tenantId,
       hospitalId: req.tenantContext.hospitalId,
       ...parsed.data,
@@ -179,12 +179,12 @@ usersRouter.post('/', authorize('user:manage'), (req, res) => {
   } catch (e) { handleAppError(e, res); }
 });
 
-usersRouter.get('/', authorize('user:manage'), (req, res) => {
+usersRouter.get('/', authorize('user:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  res.status(200).json(listUsers(req.tenantContext.tenantId, req.tenantContext.hospitalId));
+  try { res.status(200).json(await listUsers(req.tenantContext.tenantId, req.tenantContext.hospitalId)); } catch (e) { handleAppError(e, res); }
 });
 
-usersRouter.delete('/:id', authorize('user:manage'), (req, res) => {
+usersRouter.delete('/:id', authorize('user:manage'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
-  try { deleteUser(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
+  try { await deleteUser(String(req.params.id), req.tenantContext.tenantId); res.status(204).end(); } catch (e) { handleAppError(e, res); }
 });

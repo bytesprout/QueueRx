@@ -1,5 +1,6 @@
-import { listTokens, type Token } from '../queue/queue.service';
-import { listPharmacyQueue } from '../pharmacy/pharmacy.service';
+import { getPrismaClient } from '../../core/db/prisma';
+import type { Token } from '../queue/queue.service';
+import type { TokenState } from '../../core/queue/token-lifecycle';
 
 export type WaitTimeStats = {
   queueId: string | undefined;
@@ -30,19 +31,77 @@ export type ThroughputStats = {
   avgWaitMs: number | null;
 };
 
+export type PharmacyStats = {
+  total: number;
+  pending: number;
+  preparing: number;
+  ready: number;
+  dispensedToday: number;
+  avgDispenseMs: number | null;
+};
+
+type Priority = 'NORMAL' | 'URGENT' | 'EMERGENCY';
+
+const PRIORITY_ORDER: Record<Priority, number> = {
+  EMERGENCY: 0,
+  URGENT: 1,
+  NORMAL: 2,
+};
+
 function isToday(date: Date): boolean {
   const today = new Date().toISOString().slice(0, 10);
   return date.toISOString().slice(0, 10) === today;
 }
 
-// ── Wait-time analytics ───────────────────────────────────────────────────────
-
-export function computeWaitTimeStats(
+async function fetchTokens(
   tenantId: string,
   hospitalId: string,
   queueId?: string,
-): WaitTimeStats {
-  const tokens = listTokens(tenantId, hospitalId, queueId);
+): Promise<Token[]> {
+  const prisma = getPrismaClient();
+  const records = await prisma.token.findMany({
+    where: {
+      tenantId,
+      hospitalId,
+      deletedAt: null,
+      ...(queueId !== undefined ? { queueId } : {}),
+    },
+    orderBy: [{ createdAt: 'asc' }],
+  });
+  return records
+    .map((r) => ({
+      id: r.id,
+      tenantId: r.tenantId,
+      hospitalId: r.hospitalId,
+      branchId: r.branchId,
+      queueId: r.queueId,
+      patientId: r.patientId,
+      counterId: r.counterId,
+      state: r.state as TokenState,
+      priority: r.priority as Priority,
+      tokenNumber: r.tokenNumber ?? '',
+      calledAt: r.calledAt,
+      startedAt: r.startedAt,
+      completedAt: r.completedAt,
+      noShowAt: r.noShowAt,
+      heldAt: r.heldAt,
+      createdAt: r.createdAt,
+    }))
+    .sort((a, b) => {
+      const pDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
+      if (pDiff !== 0) return pDiff;
+      return a.createdAt.getTime() - b.createdAt.getTime();
+    });
+}
+
+// ── Wait-time analytics ───────────────────────────────────────────────────────
+
+export async function computeWaitTimeStats(
+  tenantId: string,
+  hospitalId: string,
+  queueId?: string,
+): Promise<WaitTimeStats> {
+  const tokens = await fetchTokens(tenantId, hospitalId, queueId);
   const completed = tokens.filter((t) => t.completedAt && t.calledAt);
 
   let totalWaitMs = 0;
@@ -77,8 +136,8 @@ export function computeWaitTimeStats(
 
 // ── Real-time queue stats ─────────────────────────────────────────────────────
 
-export function computeQueueStats(tenantId: string, hospitalId: string): QueueStats {
-  const tokens = listTokens(tenantId, hospitalId);
+export async function computeQueueStats(tenantId: string, hospitalId: string): Promise<QueueStats> {
+  const tokens = await fetchTokens(tenantId, hospitalId);
 
   const byState: Record<string, number> = {};
   const byPriority: Record<string, number> = {};
@@ -112,13 +171,13 @@ export function computeQueueStats(tenantId: string, hospitalId: string): QueueSt
 
 // ── Throughput (last N hours) ─────────────────────────────────────────────────
 
-export function computeThroughput(
+export async function computeThroughput(
   tenantId: string,
   hospitalId: string,
   hours = 24,
-): ThroughputStats {
+): Promise<ThroughputStats> {
   const since = new Date(Date.now() - hours * 3_600_000);
-  const tokens = listTokens(tenantId, hospitalId);
+  const tokens = await fetchTokens(tenantId, hospitalId);
 
   const inWindow = tokens.filter((t) => t.createdAt >= since);
   const completed = inWindow.filter((t) => t.state === 'COMPLETED');
@@ -143,26 +202,18 @@ export function computeThroughput(
 
 // ── Pharmacy analytics ────────────────────────────────────────────────────────
 
-export type PharmacyStats = {
-  total: number;
-  pending: number;
-  preparing: number;
-  ready: number;
-  dispensedToday: number;
-  avgDispenseMs: number | null;
-};
+export async function computePharmacyStats(tenantId: string, hospitalId: string): Promise<PharmacyStats> {
+  const prisma = getPrismaClient();
+  const all = await prisma.pharmacyToken.findMany({
+    where: { tenantId, hospitalId, deletedAt: null },
+    orderBy: [{ createdAt: 'asc' }],
+  });
 
-export function computePharmacyStats(tenantId: string, hospitalId: string): PharmacyStats {
-  const all = listPharmacyQueue(tenantId, hospitalId);
   let dispensedToday = 0;
-  let totalDispenseMs = 0;
-  let countDispense = 0;
 
   for (const pt of all) {
-    if (pt.status === 'DISPENSED' && pt.dispensedAt && isToday(pt.dispensedAt)) {
+    if (pt.status === 'DISPENSED' && isToday(pt.updatedAt)) {
       dispensedToday++;
-      totalDispenseMs += pt.dispensedAt.getTime() - pt.createdAt.getTime();
-      countDispense++;
     }
   }
 
@@ -172,14 +223,16 @@ export function computePharmacyStats(tenantId: string, hospitalId: string): Phar
     preparing: all.filter((pt) => pt.status === 'PREPARING').length,
     ready: all.filter((pt) => pt.status === 'READY').length,
     dispensedToday,
-    avgDispenseMs: countDispense > 0 ? Math.round(totalDispenseMs / countDispense) : null,
+    avgDispenseMs: null,
   };
 }
 
 /** Predict estimated wait for next token joining the queue. */
-export function estimateWaitTime(tenantId: string, hospitalId: string, queueId?: string): number {
-  const stats = computeWaitTimeStats(tenantId, hospitalId, queueId);
-  const queueStats = computeQueueStats(tenantId, hospitalId);
+export async function estimateWaitTime(tenantId: string, hospitalId: string, queueId?: string): Promise<number> {
+  const [stats, queueStats] = await Promise.all([
+    computeWaitTimeStats(tenantId, hospitalId, queueId),
+    computeQueueStats(tenantId, hospitalId),
+  ]);
   if (stats.count === 0) return 0;
   return Math.round(stats.avgWaitMs + queueStats.pendingCount * (stats.avgServiceMs || 60_000));
 }

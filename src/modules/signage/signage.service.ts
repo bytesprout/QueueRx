@@ -1,67 +1,36 @@
+import { getPrismaClient } from '../../core/db/prisma';
 import { NotFoundError } from '../../core/errors/app-error';
+import { deleteFile } from '../../core/storage/minio';
+import { env } from '../../config/env';
 
-export type MediaAsset = {
-  id: string;
-  tenantId: string;
-  hospitalId: string;
-  branchId?: string;
-  name: string;
-  storagePath: string;
-  contentType: string;
-  durationSeconds?: number;
-  createdAt: Date;
-  updatedAt: Date;
-  deletedAt?: Date;
+function mediaUrl(storagePath: string): string {
+  return `${env.MINIO_ENDPOINT}/${env.MINIO_BUCKET}/${storagePath}`;
+}
+
+const playlistItemsInclude = {
+  orderBy: { position: 'asc' as const },
+  include: {
+    media: true,
+  },
 };
 
-export type Playlist = {
-  id: string;
-  tenantId: string;
-  hospitalId: string;
-  branchId?: string;
-  name: string;
-  mediaIds: string[];
-  createdAt: Date;
-  updatedAt: Date;
-  deletedAt?: Date;
-};
+function enrichMediaAsset(m: { storagePath: string; [key: string]: unknown }) {
+  return { ...m, url: mediaUrl(m.storagePath) };
+}
 
-export type Schedule = {
-  id: string;
-  tenantId: string;
-  hospitalId: string;
-  branchId?: string;
-  playlistId: string;
-  daypart: string;
-  startsAt: Date;
-  endsAt: Date;
-  createdAt: Date;
-  updatedAt: Date;
-  deletedAt?: Date;
-};
-
-export type Display = {
-  id: string;
-  tenantId: string;
-  hospitalId: string;
-  branchId?: string;
-  name: string;
-  groupName?: string;
-  currentPlaylistId?: string;
-  lastSeenAt?: Date;
-  createdAt: Date;
-  updatedAt: Date;
-  deletedAt?: Date;
-};
-
-const mediaStore = new Map<string, MediaAsset>();
-const playlistStore = new Map<string, Playlist>();
-const scheduleStore = new Map<string, Schedule>();
-const displayStore = new Map<string, Display>();
+function enrichPlaylist(p: { items?: Array<{ media: { storagePath: string; [key: string]: unknown }; [key: string]: unknown }>; [key: string]: unknown }) {
+  return {
+    ...p,
+    items: (p.items ?? []).map((item) => ({
+      ...item,
+      media: enrichMediaAsset(item.media),
+    })),
+  };
+}
 
 // ── Media Assets ──────────────────────────────────────────────────────────────
 
-export function createMediaAsset(params: {
+export async function createMediaAsset(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
@@ -69,105 +38,121 @@ export function createMediaAsset(params: {
   storagePath: string;
   contentType: string;
   durationSeconds?: number;
-}): MediaAsset {
-  const asset: MediaAsset = {
-    id: crypto.randomUUID(),
-    ...params,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  mediaStore.set(asset.id, asset);
-  return asset;
+}) {
+  const db = getPrismaClient();
+  const asset = await db.mediaAsset.create({ data: params });
+  return enrichMediaAsset(asset);
 }
 
-export function listMediaAssets(tenantId: string, hospitalId: string): MediaAsset[] {
-  return Array.from(mediaStore.values()).filter(
-    (m) => m.tenantId === tenantId && m.hospitalId === hospitalId && !m.deletedAt,
-  );
+export async function listMediaAssets(tenantId: string, hospitalId: string) {
+  const db = getPrismaClient();
+  const assets = await db.mediaAsset.findMany({
+    where: { tenantId, hospitalId, deletedAt: null },
+    orderBy: { createdAt: 'desc' },
+  });
+  return assets.map(enrichMediaAsset);
 }
 
-export function getMediaAsset(id: string, tenantId: string): MediaAsset {
-  const m = mediaStore.get(id);
-  if (!m || m.deletedAt || m.tenantId !== tenantId) throw new NotFoundError('Media asset not found');
-  return m;
+export async function getMediaAsset(id: string, tenantId: string) {
+  const db = getPrismaClient();
+  const asset = await db.mediaAsset.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!asset) throw new NotFoundError('Media asset not found');
+  return enrichMediaAsset(asset);
 }
 
-export function deleteMediaAsset(id: string, tenantId: string): void {
-  const m = getMediaAsset(id, tenantId);
-  m.deletedAt = new Date();
+export async function deleteMediaAsset(id: string, tenantId: string): Promise<void> {
+  const asset = await getMediaAsset(id, tenantId);
+  const db = getPrismaClient();
+  await db.mediaAsset.update({ where: { id }, data: { deletedAt: new Date() } });
+  await deleteFile(asset.storagePath).catch(() => {});
 }
 
 // ── Playlists ─────────────────────────────────────────────────────────────────
 
-export function createPlaylist(params: {
+export async function createPlaylist(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   name: string;
-  mediaIds?: string[];
-}): Playlist {
-  const playlist: Playlist = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    name: params.name,
-    mediaIds: params.mediaIds ?? [],
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  playlistStore.set(playlist.id, playlist);
-  return playlist;
+}) {
+  const db = getPrismaClient();
+  const playlist = await db.playlist.create({
+    data: params,
+    include: { items: playlistItemsInclude },
+  });
+  return enrichPlaylist(playlist);
 }
 
-export function listPlaylists(tenantId: string, hospitalId: string): Playlist[] {
-  return Array.from(playlistStore.values()).filter(
-    (p) => p.tenantId === tenantId && p.hospitalId === hospitalId && !p.deletedAt,
+export async function listPlaylists(tenantId: string, hospitalId: string) {
+  const db = getPrismaClient();
+  const playlists = await db.playlist.findMany({
+    where: { tenantId, hospitalId, deletedAt: null },
+    include: { items: playlistItemsInclude },
+    orderBy: { createdAt: 'desc' },
+  });
+  return playlists.map(enrichPlaylist);
+}
+
+export async function getPlaylist(id: string, tenantId: string) {
+  const db = getPrismaClient();
+  const playlist = await db.playlist.findFirst({
+    where: { id, tenantId, deletedAt: null },
+    include: { items: playlistItemsInclude },
+  });
+  if (!playlist) throw new NotFoundError('Playlist not found');
+  return enrichPlaylist(playlist);
+}
+
+export async function updatePlaylist(id: string, tenantId: string, params: { name: string }) {
+  await getPlaylist(id, tenantId);
+  const db = getPrismaClient();
+  const playlist = await db.playlist.update({
+    where: { id },
+    data: { name: params.name },
+    include: { items: playlistItemsInclude },
+  });
+  return enrichPlaylist(playlist);
+}
+
+export async function addItemToPlaylist(playlistId: string, tenantId: string, mediaId: string) {
+  await getPlaylist(playlistId, tenantId);
+  const db = getPrismaClient();
+  const lastItem = await db.playlistItem.findFirst({
+    where: { playlistId },
+    orderBy: { position: 'desc' },
+  });
+  const position = lastItem ? lastItem.position + 1 : 0;
+  return db.playlistItem.create({
+    data: { playlistId, mediaId, position },
+    include: { media: true },
+  });
+}
+
+export async function removeItemFromPlaylist(playlistId: string, tenantId: string, itemId: string): Promise<void> {
+  await getPlaylist(playlistId, tenantId);
+  const db = getPrismaClient();
+  await db.playlistItem.delete({ where: { id: itemId } });
+}
+
+export async function reorderPlaylistItems(playlistId: string, tenantId: string, itemIds: string[]): Promise<void> {
+  await getPlaylist(playlistId, tenantId);
+  const db = getPrismaClient();
+  await db.$transaction(
+    itemIds.map((id, index) =>
+      db.playlistItem.update({ where: { id }, data: { position: index } }),
+    ),
   );
 }
 
-export function getPlaylist(id: string, tenantId: string): Playlist {
-  const p = playlistStore.get(id);
-  if (!p || p.deletedAt || p.tenantId !== tenantId) throw new NotFoundError('Playlist not found');
-  return p;
-}
-
-export function updatePlaylist(
-  id: string,
-  tenantId: string,
-  params: { name?: string; mediaIds?: string[] },
-): Playlist {
-  const playlist = getPlaylist(id, tenantId);
-  if (params.name !== undefined) playlist.name = params.name;
-  if (params.mediaIds !== undefined) playlist.mediaIds = params.mediaIds;
-  playlist.updatedAt = new Date();
-  return playlist;
-}
-
-export function addMediaToPlaylist(id: string, tenantId: string, mediaId: string): Playlist {
-  const playlist = getPlaylist(id, tenantId);
-  if (!playlist.mediaIds.includes(mediaId)) {
-    playlist.mediaIds.push(mediaId);
-    playlist.updatedAt = new Date();
-  }
-  return playlist;
-}
-
-export function removeMediaFromPlaylist(id: string, tenantId: string, mediaId: string): Playlist {
-  const playlist = getPlaylist(id, tenantId);
-  playlist.mediaIds = playlist.mediaIds.filter((m) => m !== mediaId);
-  playlist.updatedAt = new Date();
-  return playlist;
-}
-
-export function deletePlaylist(id: string, tenantId: string): void {
-  const playlist = getPlaylist(id, tenantId);
-  playlist.deletedAt = new Date();
+export async function deletePlaylist(id: string, tenantId: string): Promise<void> {
+  await getPlaylist(id, tenantId);
+  const db = getPrismaClient();
+  await db.playlist.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
 // ── Schedules ─────────────────────────────────────────────────────────────────
 
-export function createSchedule(params: {
+export async function createSchedule(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
@@ -175,108 +160,166 @@ export function createSchedule(params: {
   daypart: string;
   startsAt: Date;
   endsAt: Date;
-}): Schedule {
-  getPlaylist(params.playlistId, params.tenantId); // validate playlist exists
-
-  const schedule: Schedule = {
-    id: crypto.randomUUID(),
-    ...params,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  scheduleStore.set(schedule.id, schedule);
-  return schedule;
+}) {
+  await getPlaylist(params.playlistId, params.tenantId);
+  const db = getPrismaClient();
+  return db.schedule.create({
+    data: params,
+    include: { playlist: { select: { id: true, name: true } } },
+  });
 }
 
-export function listSchedules(tenantId: string, hospitalId: string): Schedule[] {
-  return Array.from(scheduleStore.values())
-    .filter((s) => s.tenantId === tenantId && s.hospitalId === hospitalId && !s.deletedAt)
-    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+export async function listSchedules(tenantId: string, hospitalId: string) {
+  const db = getPrismaClient();
+  return db.schedule.findMany({
+    where: { tenantId, hospitalId, deletedAt: null },
+    include: { playlist: { select: { id: true, name: true } } },
+    orderBy: { startsAt: 'asc' },
+  });
 }
 
-export function deleteSchedule(id: string, tenantId: string): void {
-  const schedule = scheduleStore.get(id);
-  if (!schedule || schedule.deletedAt || schedule.tenantId !== tenantId) {
-    throw new NotFoundError('Schedule not found');
-  }
-  schedule.deletedAt = new Date();
-}
-
-/** Returns the currently active schedule for a hospital based on current time. */
-export function getActiveSchedule(
-  tenantId: string,
-  hospitalId: string,
-): Schedule | undefined {
+export async function getActiveSchedule(tenantId: string, hospitalId: string) {
   const now = new Date();
-  return Array.from(scheduleStore.values()).find(
-    (s) =>
-      s.tenantId === tenantId &&
-      s.hospitalId === hospitalId &&
-      !s.deletedAt &&
-      s.startsAt <= now &&
-      s.endsAt >= now,
-  );
+  const db = getPrismaClient();
+  return db.schedule.findFirst({
+    where: {
+      tenantId,
+      hospitalId,
+      deletedAt: null,
+      startsAt: { lte: now },
+      endsAt: { gte: now },
+    },
+    include: {
+      playlist: {
+        include: { items: playlistItemsInclude },
+      },
+    },
+  });
+}
+
+export async function deleteSchedule(id: string, tenantId: string): Promise<void> {
+  const db = getPrismaClient();
+  const schedule = await db.schedule.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!schedule) throw new NotFoundError('Schedule not found');
+  await db.schedule.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
 // ── Displays ──────────────────────────────────────────────────────────────────
 
-export function createDisplay(params: {
+export async function createDisplay(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   name: string;
   groupName?: string;
-}): Display {
-  const display: Display = {
-    id: crypto.randomUUID(),
-    ...params,
-    createdAt: new Date(),
-    updatedAt: new Date(),
+}) {
+  const db = getPrismaClient();
+  return db.display.create({ data: params });
+}
+
+export async function listDisplays(tenantId: string, hospitalId: string) {
+  const db = getPrismaClient();
+  return db.display.findMany({
+    where: { tenantId, hospitalId, deletedAt: null },
+    include: { currentPlaylist: { select: { id: true, name: true } } },
+    orderBy: { createdAt: 'desc' },
+  });
+}
+
+export async function getDisplay(id: string, tenantId: string) {
+  const db = getPrismaClient();
+  const display = await db.display.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!display) throw new NotFoundError('Display not found');
+  return display;
+}
+
+export async function assignPlaylistToDisplay(id: string, tenantId: string, playlistId: string) {
+  await getDisplay(id, tenantId);
+  await getPlaylist(playlistId, tenantId);
+  const db = getPrismaClient();
+  return db.display.update({
+    where: { id },
+    data: { currentPlaylistId: playlistId },
+    include: { currentPlaylist: { select: { id: true, name: true } } },
+  });
+}
+
+export async function unassignPlaylistFromDisplay(id: string, tenantId: string) {
+  await getDisplay(id, tenantId);
+  const db = getPrismaClient();
+  return db.display.update({
+    where: { id },
+    data: { currentPlaylistId: null },
+  });
+}
+
+export async function recordDisplayHeartbeat(id: string, tenantId?: string) {
+  const db = getPrismaClient();
+  const where = tenantId ? { id, tenantId, deletedAt: null } : { id, deletedAt: null };
+  const display = await db.display.findFirst({ where });
+  if (!display) throw new NotFoundError('Display not found');
+  return db.display.update({ where: { id }, data: { lastSeenAt: new Date() } });
+}
+
+export async function getDisplayPlayer(id: string) {
+  const db = getPrismaClient();
+  const display = await db.display.findFirst({
+    where: { id, deletedAt: null },
+    include: {
+      currentPlaylist: {
+        include: { items: playlistItemsInclude },
+      },
+    },
+  });
+  if (!display) throw new NotFoundError('Display not found');
+
+  const now = new Date();
+  const activeScheduleRaw = await db.schedule.findFirst({
+    where: {
+      tenantId: display.tenantId,
+      hospitalId: display.hospitalId,
+      deletedAt: null,
+      startsAt: { lte: now },
+      endsAt: { gte: now },
+    },
+    include: {
+      playlist: { include: { items: playlistItemsInclude } },
+    },
+  });
+
+  const enrichItems = (items: Array<{ media: { storagePath: string; [key: string]: unknown }; [key: string]: unknown }>) =>
+    items.map((item) => ({ ...item, media: enrichMediaAsset(item.media) }));
+
+  return {
+    display: {
+      id: display.id,
+      name: display.name,
+      groupName: display.groupName,
+      hospitalId: display.hospitalId,
+      tenantId: display.tenantId,
+    },
+    currentPlaylist: display.currentPlaylist
+      ? { ...display.currentPlaylist, items: enrichItems(display.currentPlaylist.items) }
+      : null,
+    activeSchedule: activeScheduleRaw
+      ? {
+          ...activeScheduleRaw,
+          playlist: {
+            ...activeScheduleRaw.playlist,
+            items: enrichItems(activeScheduleRaw.playlist.items),
+          },
+        }
+      : null,
   };
-  displayStore.set(display.id, display);
-  return display;
 }
 
-export function listDisplays(tenantId: string, hospitalId: string): Display[] {
-  return Array.from(displayStore.values()).filter(
-    (d) => d.tenantId === tenantId && d.hospitalId === hospitalId && !d.deletedAt,
-  );
+export async function deleteDisplay(id: string, tenantId: string): Promise<void> {
+  await getDisplay(id, tenantId);
+  const db = getPrismaClient();
+  await db.display.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
-export function getDisplay(id: string, tenantId: string): Display {
-  const d = displayStore.get(id);
-  if (!d || d.deletedAt || d.tenantId !== tenantId) throw new NotFoundError('Display not found');
-  return d;
-}
-
-export function assignPlaylistToDisplay(
-  id: string,
-  tenantId: string,
-  playlistId: string,
-): Display {
-  const display = getDisplay(id, tenantId);
-  getPlaylist(playlistId, tenantId); // validate playlist exists
-  display.currentPlaylistId = playlistId;
-  display.updatedAt = new Date();
-  return display;
-}
-
-export function recordDisplayHeartbeat(id: string, tenantId: string): Display {
-  const display = getDisplay(id, tenantId);
-  display.lastSeenAt = new Date();
-  display.updatedAt = new Date();
-  return display;
-}
-
-export function deleteDisplay(id: string, tenantId: string): void {
-  const display = getDisplay(id, tenantId);
-  display.deletedAt = new Date();
-}
-
-/** Test teardown. */
+/** Test teardown - kept for compatibility. */
 export function clearSignageStore(): void {
-  mediaStore.clear();
-  playlistStore.clear();
-  scheduleStore.clear();
-  displayStore.clear();
+  // No-op when using Prisma; tests should use database transactions
 }

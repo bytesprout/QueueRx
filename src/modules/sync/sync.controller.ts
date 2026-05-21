@@ -28,21 +28,21 @@ const reconcileSchema = z.object({
 
 export const syncRouter = Router();
 
-syncRouter.get('/snapshot', authorize('queue:read'), (req, res) => {
+syncRouter.get('/snapshot', authorize('queue:read'), async (req, res) => {
   if (!req.tenantContext) { res.status(400).json({ error: 'Missing tenant context' }); return; }
   try {
-    res.status(200).json(takeSnapshot(req.tenantContext.tenantId, req.tenantContext.hospitalId));
+    res.status(200).json(await takeSnapshot(req.tenantContext.tenantId, req.tenantContext.hospitalId));
   } catch (e) { handleAppError(e, res); }
 });
 
-syncRouter.post('/reconcile', authorize('queue:manage'), (req, res) => {
+syncRouter.post('/reconcile', authorize('queue:manage'), async (req, res) => {
   const parsed = reconcileSchema.safeParse(req.body);
   if (!parsed.success || !req.tenantContext) {
     res.status(400).json({ error: parsed.success ? 'Missing tenant context' : parsed.error.flatten() });
     return;
   }
   try {
-    const results = reconcileOperations(
+    const results = await reconcileOperations(
       req.tenantContext.tenantId,
       req.tenantContext.hospitalId,
       parsed.data.operations as Parameters<typeof reconcileOperations>[2],

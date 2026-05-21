@@ -1,60 +1,66 @@
 import { NotFoundError, BadRequestError } from '../../core/errors/app-error';
+import { getPrismaClient } from '../../core/db/prisma';
 import { createToken } from '../queue/queue.service';
 
 export type Patient = {
   id: string;
   tenantId: string;
   hospitalId: string;
-  branchId?: string;
+  branchId?: string | null;
   uhid: string;
   firstName: string;
-  lastName?: string;
-  phone?: string;
-  dateOfBirth?: string;
+  lastName?: string | null;
+  phone?: string | null;
+  dateOfBirth?: string | null;
   createdAt: Date;
   updatedAt: Date;
-  deletedAt?: Date;
+  deletedAt?: Date | null;
 };
 
 export type Appointment = {
   id: string;
   tenantId: string;
   hospitalId: string;
-  branchId?: string;
+  branchId?: string | null;
   patientId: string;
-  departmentId?: string;
-  doctorId?: string;
+  departmentId?: string | null;
+  doctorId?: string | null;
   scheduledAt: Date;
   status: AppointmentStatus;
   type: AppointmentType;
-  notes?: string;
-  tokenId?: string;
+  notes?: string | null;
+  tokenId?: string | null;
   createdAt: Date;
   updatedAt: Date;
-  deletedAt?: Date;
+  deletedAt?: Date | null;
 };
 
 export type AppointmentStatus = 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 export type AppointmentType = 'WALK_IN' | 'SCHEDULED';
 
-const patientStore = new Map<string, Patient>();
-const appointmentStore = new Map<string, Appointment>();
-
 // ── UHID generation ───────────────────────────────────────────────────────────
 
-const uhidCounters = new Map<string, number>();
+/** DB-backed UHID generator. */
+async function computeNextUhid(hospitalCode: string, hospitalId: string, tenantId: string): Promise<string> {
+  const year = new Date().getFullYear();
+  const prisma = getPrismaClient();
+  const count = await prisma.patient.count({
+    where: { hospitalId, tenantId, uhid: { startsWith: `${hospitalCode.toUpperCase()}-${year}-` } },
+  });
+  return `${hospitalCode.toUpperCase()}-${year}-${String(count + 1).padStart(6, '0')}`;
+}
 
+/** Synchronous UHID generator — kept for backward compatibility with test code. */
+let _uhidCounter = 0;
 export function generateUhid(hospitalCode: string): string {
   const year = new Date().getFullYear();
-  const key = `${hospitalCode}:${year}`;
-  const seq = (uhidCounters.get(key) ?? 0) + 1;
-  uhidCounters.set(key, seq);
-  return `${hospitalCode.toUpperCase()}-${year}-${String(seq).padStart(6, '0')}`;
+  _uhidCounter++;
+  return `${hospitalCode.toUpperCase()}-${year}-${String(_uhidCounter).padStart(6, '0')}`;
 }
 
 // ── Patients ──────────────────────────────────────────────────────────────────
 
-export function registerPatient(params: {
+export async function registerPatient(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
@@ -63,71 +69,67 @@ export function registerPatient(params: {
   phone?: string;
   dateOfBirth?: string;
   hospitalCode?: string;
-}): Patient {
+}): Promise<Patient> {
+  const prisma = getPrismaClient();
   const code = params.hospitalCode ?? 'HOS';
-  const patient: Patient = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    uhid: generateUhid(code),
-    firstName: params.firstName,
-    lastName: params.lastName,
-    phone: params.phone,
-    dateOfBirth: params.dateOfBirth,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  patientStore.set(patient.id, patient);
-  return patient;
+  const uhid = await computeNextUhid(code, params.hospitalId, params.tenantId);
+  const patient = await prisma.patient.create({
+    data: {
+      tenantId: params.tenantId,
+      hospitalId: params.hospitalId,
+      branchId: params.branchId,
+      uhid,
+      firstName: params.firstName,
+      lastName: params.lastName,
+      phone: params.phone,
+    },
+  });
+  return { ...patient, dateOfBirth: params.dateOfBirth };
 }
 
-export function findPatientByUhid(uhid: string, tenantId: string): Patient {
-  const p = Array.from(patientStore.values()).find(
-    (pt) => pt.uhid === uhid && pt.tenantId === tenantId && !pt.deletedAt,
-  );
+export async function findPatientByUhid(uhid: string, tenantId: string): Promise<Patient> {
+  const p = await getPrismaClient().patient.findFirst({
+    where: { uhid, tenantId, deletedAt: null },
+  });
   if (!p) throw new NotFoundError(`Patient with UHID '${uhid}' not found`);
   return p;
 }
 
-export function listPatients(
+export async function listPatients(
   tenantId: string,
   hospitalId: string,
   search?: string,
-): Patient[] {
-  return Array.from(patientStore.values()).filter((p) => {
-    if (p.tenantId !== tenantId || p.hospitalId !== hospitalId || p.deletedAt) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      return (
-        p.firstName.toLowerCase().includes(q) ||
-        (p.lastName?.toLowerCase().includes(q) ?? false) ||
-        p.uhid.toLowerCase().includes(q) ||
-        (p.phone?.includes(q) ?? false)
-      );
-    }
-    return true;
-  });
+): Promise<Patient[]> {
+  const prisma = getPrismaClient();
+  const all = await prisma.patient.findMany({ where: { tenantId, hospitalId, deletedAt: null } });
+  if (!search) return all;
+  const q = search.toLowerCase();
+  return all.filter((p) =>
+    p.firstName.toLowerCase().includes(q) ||
+    (p.lastName?.toLowerCase().includes(q) ?? false) ||
+    p.uhid.toLowerCase().includes(q) ||
+    (p.phone?.includes(q) ?? false),
+  );
 }
 
-export function getPatient(id: string, tenantId: string): Patient {
-  const p = patientStore.get(id);
-  if (!p || p.deletedAt || p.tenantId !== tenantId) throw new NotFoundError('Patient not found');
+export async function getPatient(id: string, tenantId: string): Promise<Patient> {
+  const p = await getPrismaClient().patient.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!p) throw new NotFoundError('Patient not found');
   return p;
 }
 
 // ── QR Check-in: creates token from patient UHID ─────────────────────────────
 
-export function checkInPatient(params: {
+export async function checkInPatient(params: {
   uhid: string;
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   queueId?: string;
   priority?: 'NORMAL' | 'URGENT' | 'EMERGENCY';
-}): { patient: Patient; token: ReturnType<typeof createToken> } {
-  const patient = findPatientByUhid(params.uhid, params.tenantId);
-  const token = createToken({
+}): Promise<{ patient: Patient; token: Awaited<ReturnType<typeof createToken>> }> {
+  const patient = await findPatientByUhid(params.uhid, params.tenantId);
+  const token = await createToken({
     tokenId: crypto.randomUUID(),
     tenantId: params.tenantId,
     hospitalId: params.hospitalId,
@@ -141,62 +143,6 @@ export function checkInPatient(params: {
 
 // ── Appointments ──────────────────────────────────────────────────────────────
 
-export function createAppointment(params: {
-  tenantId: string;
-  hospitalId: string;
-  branchId?: string;
-  patientId: string;
-  departmentId?: string;
-  doctorId?: string;
-  scheduledAt: Date;
-  type: AppointmentType;
-  notes?: string;
-}): Appointment {
-  // validate patient exists
-  getPatient(params.patientId, params.tenantId);
-
-  const appointment: Appointment = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    patientId: params.patientId,
-    departmentId: params.departmentId,
-    doctorId: params.doctorId,
-    scheduledAt: params.scheduledAt,
-    status: 'SCHEDULED',
-    type: params.type,
-    notes: params.notes,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  appointmentStore.set(appointment.id, appointment);
-  return appointment;
-}
-
-export function listAppointments(
-  tenantId: string,
-  hospitalId: string,
-  date?: string,
-  status?: AppointmentStatus,
-): Appointment[] {
-  return Array.from(appointmentStore.values()).filter((a) => {
-    if (a.tenantId !== tenantId || a.hospitalId !== hospitalId || a.deletedAt) return false;
-    if (date) {
-      const apptDate = a.scheduledAt.toISOString().slice(0, 10);
-      if (apptDate !== date) return false;
-    }
-    if (status && a.status !== status) return false;
-    return true;
-  });
-}
-
-export function getAppointment(id: string, tenantId: string): Appointment {
-  const a = appointmentStore.get(id);
-  if (!a || a.deletedAt || a.tenantId !== tenantId) throw new NotFoundError('Appointment not found');
-  return a;
-}
-
 const APPOINTMENT_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
   SCHEDULED: ['CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
   CHECKED_IN: ['IN_PROGRESS', 'CANCELLED'],
@@ -206,26 +152,91 @@ const APPOINTMENT_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = 
   NO_SHOW: ['SCHEDULED'],
 };
 
-export function updateAppointmentStatus(
+export async function createAppointment(params: {
+  tenantId: string;
+  hospitalId: string;
+  branchId?: string;
+  patientId: string;
+  departmentId?: string;
+  doctorId?: string;
+  scheduledAt: Date;
+  type: AppointmentType;
+  notes?: string;
+}): Promise<Appointment> {
+  await getPatient(params.patientId, params.tenantId);
+  const prisma = getPrismaClient();
+  const appt = await prisma.appointment.create({
+    data: {
+      tenantId: params.tenantId,
+      hospitalId: params.hospitalId,
+      branchId: params.branchId,
+      patientId: params.patientId,
+      scheduledAt: params.scheduledAt,
+      status: 'SCHEDULED',
+    },
+  });
+  return {
+    ...appt,
+    departmentId: params.departmentId,
+    doctorId: params.doctorId,
+    type: params.type,
+    notes: params.notes,
+    status: appt.status as AppointmentStatus,
+  };
+}
+
+export async function listAppointments(
+  tenantId: string,
+  hospitalId: string,
+  date?: string,
+  status?: AppointmentStatus,
+): Promise<Appointment[]> {
+  const prisma = getPrismaClient();
+  const records = await prisma.appointment.findMany({
+    where: {
+      tenantId,
+      hospitalId,
+      deletedAt: null,
+      ...(status ? { status } : {}),
+    },
+  });
+  return records
+    .filter((a) => {
+      if (date) {
+        const apptDate = a.scheduledAt.toISOString().slice(0, 10);
+        if (apptDate !== date) return false;
+      }
+      return true;
+    })
+    .map((a) => ({ ...a, status: a.status as AppointmentStatus, type: 'SCHEDULED' as AppointmentType }));
+}
+
+export async function getAppointment(id: string, tenantId: string): Promise<Appointment> {
+  const a = await getPrismaClient().appointment.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!a) throw new NotFoundError('Appointment not found');
+  return { ...a, status: a.status as AppointmentStatus, type: 'SCHEDULED' as AppointmentType };
+}
+
+export async function updateAppointmentStatus(
   id: string,
   tenantId: string,
   status: AppointmentStatus,
-): Appointment {
-  const appt = getAppointment(id, tenantId);
+): Promise<Appointment> {
+  const appt = await getAppointment(id, tenantId);
   const allowed = APPOINTMENT_TRANSITIONS[appt.status];
   if (!allowed.includes(status)) {
     throw new BadRequestError(
       `Cannot transition appointment from '${appt.status}' to '${status}'`,
     );
   }
-  appt.status = status;
-  appt.updatedAt = new Date();
-  return appt;
+  const updated = await getPrismaClient().appointment.update({
+    where: { id },
+    data: { status, updatedAt: new Date() },
+  });
+  return { ...updated, status: updated.status as AppointmentStatus, type: 'SCHEDULED' as AppointmentType };
 }
 
-/** Test teardown. */
+/** No-op — kept for backward compatibility with test imports. */
 export function clearPatientStore(): void {
-  patientStore.clear();
-  appointmentStore.clear();
-  uhidCounters.clear();
+  _uhidCounter = 0;
 }

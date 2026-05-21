@@ -246,36 +246,49 @@ model Prescription {
 }
 
 model Display {
-  id         String    @id @default(uuid())
-  tenantId   String
-  hospitalId String
-  branchId   String?
-  branch     Branch?   @relation(fields: [branchId], references: [id])
-  name       String
-  groupName  String?
-  playlists  Playlist[]
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  deletedAt  DateTime?
+  id                String     @id @default(uuid())
+  tenantId          String
+  hospitalId        String
+  branchId          String?
+  branch            Branch?    @relation(fields: [branchId], references: [id])
+  name              String
+  groupName         String?
+  currentPlaylistId String?
+  currentPlaylist   Playlist?  @relation("DisplayCurrentPlaylist", fields: [currentPlaylistId], references: [id])
+  lastSeenAt        DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  deletedAt         DateTime?
 
   @@index([tenantId, hospitalId, branchId])
 }
 
 model Playlist {
-  id          String      @id @default(uuid())
-  tenantId    String
-  hospitalId  String
-  branchId    String?
-  displayId   String?
-  display     Display?    @relation(fields: [displayId], references: [id])
-  name        String
-  schedules   Schedule[]
-  mediaAssets MediaAsset[]
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  deletedAt   DateTime?
+  id              String         @id @default(uuid())
+  tenantId        String
+  hospitalId      String
+  branchId        String?
+  name            String
+  items           PlaylistItem[]
+  schedules       Schedule[]
+  displaysCurrent Display[]      @relation("DisplayCurrentPlaylist")
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
 
   @@index([tenantId, hospitalId, branchId])
+}
+
+model PlaylistItem {
+  id         String     @id @default(uuid())
+  playlistId String
+  playlist   Playlist   @relation(fields: [playlistId], references: [id])
+  mediaId    String
+  media      MediaAsset @relation(fields: [mediaId], references: [id])
+  position   Int        @default(0)
+  createdAt  DateTime   @default(now())
+
+  @@index([playlistId, position])
 }
 
 model Schedule {
@@ -296,17 +309,18 @@ model Schedule {
 }
 
 model MediaAsset {
-  id          String    @id @default(uuid())
-  tenantId    String
-  hospitalId  String
-  branchId    String?
-  playlistId  String?
-  playlist    Playlist? @relation(fields: [playlistId], references: [id])
-  storagePath String
-  contentType String
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  deletedAt   DateTime?
+  id              String         @id @default(uuid())
+  tenantId        String
+  hospitalId      String
+  branchId        String?
+  name            String
+  storagePath     String
+  contentType     String
+  durationSeconds Int?
+  playlistItems   PlaylistItem[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
 
   @@index([tenantId, hospitalId, branchId])
 }

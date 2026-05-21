@@ -1,142 +1,122 @@
 import { NotFoundError } from '../../core/errors/app-error';
+import { getPrismaClient } from '../../core/db/prisma';
 
 export type Department = {
   id: string;
   tenantId: string;
   hospitalId: string;
-  branchId?: string;
+  branchId?: string | null;
   name: string;
   createdAt: Date;
   updatedAt: Date;
-  deletedAt?: Date;
+  deletedAt?: Date | null;
 };
 
 export type Counter = {
   id: string;
   tenantId: string;
   hospitalId: string;
-  branchId?: string;
-  departmentId?: string;
-  queueId?: string;
+  branchId?: string | null;
+  departmentId?: string | null;
+  queueId?: string | null;
   name: string;
   isActive: boolean;
-  currentStaffId?: string;
+  currentStaffId?: string | null;
   createdAt: Date;
   updatedAt: Date;
-  deletedAt?: Date;
+  deletedAt?: Date | null;
 };
-
-const departmentStore = new Map<string, Department>();
-const counterStore = new Map<string, Counter>();
 
 // ── Departments ───────────────────────────────────────────────────────────────
 
-export function createDepartment(params: {
+export async function createDepartment(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   name: string;
-}): Department {
-  const dept: Department = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    name: params.name,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  departmentStore.set(dept.id, dept);
-  return dept;
+}): Promise<Department> {
+  return getPrismaClient().department.create({
+    data: {
+      tenantId: params.tenantId,
+      hospitalId: params.hospitalId,
+      branchId: params.branchId,
+      name: params.name,
+    },
+  });
 }
 
-export function listDepartments(tenantId: string, hospitalId: string): Department[] {
-  return Array.from(departmentStore.values()).filter(
-    (d) => d.tenantId === tenantId && d.hospitalId === hospitalId && !d.deletedAt,
-  );
+export async function listDepartments(tenantId: string, hospitalId: string): Promise<Department[]> {
+  return getPrismaClient().department.findMany({ where: { tenantId, hospitalId, deletedAt: null } });
 }
 
-export function getDepartment(id: string, tenantId: string): Department {
-  const d = departmentStore.get(id);
-  if (!d || d.deletedAt || d.tenantId !== tenantId) throw new NotFoundError('Department not found');
+export async function getDepartment(id: string, tenantId: string): Promise<Department> {
+  const d = await getPrismaClient().department.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!d) throw new NotFoundError('Department not found');
   return d;
 }
 
-export function updateDepartment(
+export async function updateDepartment(
   id: string,
   tenantId: string,
   params: { name?: string },
-): Department {
-  const dept = getDepartment(id, tenantId);
-  if (params.name) dept.name = params.name;
-  dept.updatedAt = new Date();
-  return dept;
+): Promise<Department> {
+  await getDepartment(id, tenantId);
+  return getPrismaClient().department.update({ where: { id }, data: { ...params, updatedAt: new Date() } });
 }
 
-export function deleteDepartment(id: string, tenantId: string): void {
-  const dept = getDepartment(id, tenantId);
-  dept.deletedAt = new Date();
+export async function deleteDepartment(id: string, tenantId: string): Promise<void> {
+  await getDepartment(id, tenantId);
+  await getPrismaClient().department.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
 // ── Counters ──────────────────────────────────────────────────────────────────
 
-export function createCounter(params: {
+export async function createCounter(params: {
   tenantId: string;
   hospitalId: string;
   branchId?: string;
   departmentId?: string;
   queueId?: string;
   name: string;
-}): Counter {
-  const counter: Counter = {
-    id: crypto.randomUUID(),
-    tenantId: params.tenantId,
-    hospitalId: params.hospitalId,
-    branchId: params.branchId,
-    departmentId: params.departmentId,
-    queueId: params.queueId,
-    name: params.name,
-    isActive: true,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  counterStore.set(counter.id, counter);
-  return counter;
+}): Promise<Counter> {
+  return getPrismaClient().counter.create({
+    data: {
+      tenantId: params.tenantId,
+      hospitalId: params.hospitalId,
+      branchId: params.branchId,
+      departmentId: params.departmentId,
+      queueId: params.queueId,
+      name: params.name,
+      isActive: true,
+    },
+  });
 }
 
-export function listCounters(tenantId: string, hospitalId: string): Counter[] {
-  return Array.from(counterStore.values()).filter(
-    (c) => c.tenantId === tenantId && c.hospitalId === hospitalId && !c.deletedAt,
-  );
+export async function listCounters(tenantId: string, hospitalId: string): Promise<Counter[]> {
+  return getPrismaClient().counter.findMany({ where: { tenantId, hospitalId, deletedAt: null } });
 }
 
-export function getCounter(id: string, tenantId: string): Counter {
-  const c = counterStore.get(id);
-  if (!c || c.deletedAt || c.tenantId !== tenantId) throw new NotFoundError('Counter not found');
+export async function getCounter(id: string, tenantId: string): Promise<Counter> {
+  const c = await getPrismaClient().counter.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!c) throw new NotFoundError('Counter not found');
   return c;
 }
 
-export function updateCounter(
+export async function updateCounter(
   id: string,
   tenantId: string,
   params: { name?: string; isActive?: boolean; queueId?: string; currentStaffId?: string },
-): Counter {
-  const counter = getCounter(id, tenantId);
-  if (params.name !== undefined) counter.name = params.name;
-  if (params.isActive !== undefined) counter.isActive = params.isActive;
-  if (params.queueId !== undefined) counter.queueId = params.queueId;
-  if (params.currentStaffId !== undefined) counter.currentStaffId = params.currentStaffId;
-  counter.updatedAt = new Date();
-  return counter;
+): Promise<Counter> {
+  await getCounter(id, tenantId);
+  return getPrismaClient().counter.update({ where: { id }, data: { ...params, updatedAt: new Date() } });
 }
 
-export function deleteCounter(id: string, tenantId: string): void {
-  const counter = getCounter(id, tenantId);
-  counter.deletedAt = new Date();
+export async function deleteCounter(id: string, tenantId: string): Promise<void> {
+  await getCounter(id, tenantId);
+  await getPrismaClient().counter.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
-/** Test teardown. */
+/** No-op — kept for backward compatibility with test imports. */
 export function clearHospitalStore(): void {
-  departmentStore.clear();
-  counterStore.clear();
+  // no-op: data is now persisted in the database
 }

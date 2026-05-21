@@ -15,10 +15,11 @@ import { departmentRouter, counterRouter } from './modules/hospital/hospital.con
 import { patientRouter, appointmentRouter } from './modules/patient/patient.controller';
 import { pharmacyRouter } from './modules/pharmacy/pharmacy.controller';
 import { analyticsRouter } from './modules/analytics/analytics.controller';
-import { signageRouter } from './modules/signage/signage.controller';
+import { signageRouter, signagePublicRouter } from './modules/signage/signage.controller';
 import { notificationRouter } from './modules/notification/notification.controller';
 import { syncRouter } from './modules/sync/sync.controller';
 import { openApiDocument } from './docs/openapi';
+import { getPrismaClient } from './core/db/prisma';
 
 export function createApp() {
   const app = express();
@@ -29,6 +30,7 @@ export function createApp() {
   );
 
   app.disable('x-powered-by');
+  app.set('trust proxy', 1); // Trust Nginx reverse proxy
   app.use(helmet());
   app.use(
     cors({
@@ -56,8 +58,13 @@ export function createApp() {
   );
 
   // ── Public / no-auth routes ────────────────────────────────────────────────
-  app.get('/health', (_req, res) => {
-    res.status(200).json({ status: 'ok' });
+  app.get('/health', async (_req, res) => {
+    try {
+      await getPrismaClient().$queryRaw`SELECT 1`;
+      res.status(200).json({ status: 'ok', db: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'degraded', db: 'unreachable' });
+    }
   });
 
   app.get('/api/v1/openapi.json', (_req, res) => {
@@ -66,6 +73,7 @@ export function createApp() {
 
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/display', displayRouter);
+  app.use('/api/v1/signage', signagePublicRouter);
 
   // ── Admin routes (auth only, no tenant context required) ───────────────────
   app.use('/api/v1/admin', authMiddleware, adminRouter);
